@@ -1,23 +1,25 @@
-# Open Annihilation brain
+# Timwaagh's Simple Attacker
 
-An empty OABrain (an AI script for Open Annihilation), laid out per the
+An OABrain (a computer player for Open Annihilation) that builds an economy
+and attacks in waves of tanks. It is laid out per the
 [OABrain standard](https://github.com/open-annihilation/open-annihilation/blob/main/docs/brains/oabrain-standard.md)
 and the [brain.lua chapter](https://mods.coreprime.net/en/packaging/brain-lua/).
 
 ## Layout
 
 ```text
-my-brain/                 the package: only these files may be in it
-  oabrain.yaml            manifest: id, levels, options, entry
-  brain.lua               entry: returns the table of hooks (all empty)
-  README.md               shown with the package, not loaded
-types/oabrain.lua         editor type stubs for lua-language-server
-.luarc.json               editor config (Lua 5.4, sandboxed libs off)
-tools/                    pack, check and install scripts (PowerShell)
+timwaagh-simple-attacker/  the package: only these files may be in it
+  oabrain.yaml             manifest: id, levels, options, entry
+  brain.lua                entry: returns the table of hooks
+  README.md                shown with the package, not loaded
+  LICENSE                  MIT
+types/oabrain.lua          editor type stubs for lua-language-server
+.luarc.json                editor config (Lua 5.4, sandboxed libs off)
+tools/                     pack, check, install and play scripts (PowerShell)
 ```
 
-Anything else inside `my-brain/` makes `oa-tool brain pack` refuse the
-package. Extra Lua goes in `my-brain/lua/<name>.lua` and loads with
+Anything else inside `timwaagh-simple-attacker/` makes `oa-tool brain pack`
+refuse the package. Extra Lua goes in `timwaagh-simple-attacker/lua/<name>.lua` and loads with
 `require("<name>")`. Data tables go under `data/`, and networks go under
 `nets/`.
 
@@ -41,7 +43,9 @@ This seats the brain against your `Games\totala` data on a stand-in map, without
 .\tools\pack.ps1
 ```
 
-This writes `dist\<id>-<version>.oabrain`.
+This writes `dist\<id>-<version>.oabrain` and checks it. The packed copy has
+`local debugChat = false`, so the published brain prints to its log without
+chatting; the folder keeps `true` for testing.
 
 ```powershell
 .\tools\install.ps1

@@ -1,7 +1,7 @@
 # Checks and installs the brain, then opens a hosted game room with you
 # against it, ready to START. The game has no option that skips the room.
 param(
-    [string]$Map = "Fullmoon",
+    [string]$Map = "The barrier reef",
     [string]$Side = "arm",
     [string]$BrainSide = "core",
     [ValidateSet("easy", "medium", "hard")][string]$Level = "hard",

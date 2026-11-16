@@ -2,19 +2,21 @@
 # Full key list: docs/brains/oabrain-standard.md, section 3.
 
 oabrain: 1
-# TODO: pick your own id. Lower-case kebab-case; it becomes the folder name under Brains/.
-id: my-brain
-name: My Brain
+# Lower-case kebab-case; it becomes the folder name under Brains/.
+id: timwaagh-simple-attacker
+name: "Timwaagh's Simple Attacker"
 version: "0.1.0"
 author:
-  name: "TODO: your name"
-description: "TODO: what this brain does."
+  name: timwaagh
+description: "Builds solar collectors, metal makers and extractors, then a vehicle plant, and attacks in growing waves of tanks."
 # 1 to 4 of: classic, economy, rush, turtle, air, naval, learned, teaching, experimental
 tags:
+  - rush
   - experimental
 # "*" is any mod and the base game; "ta-3.1c" is the base game alone.
+# The brain names base-game Arm and Core units, so it plays the base game.
 works-with:
-  - "*"
+  - "ta-3.1c"
 levels:
   - id: easy
     name: Easy

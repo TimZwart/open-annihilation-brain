@@ -1,4 +1,4 @@
-# Copies my-brain/ into <Documents>\Open Annihilation\Brains\<id> for quick
+# Copies timwaagh-simple-attacker/ into <Documents>\Open Annihilation\Brains\<id> for quick
 # iteration. A brain may be installed as the folder a .oabrain unpacks to.
 . (Join-Path $PSScriptRoot "common.ps1")
 

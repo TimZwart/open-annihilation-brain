@@ -1,6 +1,6 @@
 # Shared settings for the brain tools. Dot-source this file.
 
-$BrainDir = Resolve-Path (Join-Path $PSScriptRoot "..\my-brain")
+$BrainDir = Resolve-Path (Join-Path $PSScriptRoot "..\timwaagh-simple-attacker")
 $DataDir = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "Open Annihilation"
 $DefaultGameDir = Join-Path $DataDir "Games\totala"
 
