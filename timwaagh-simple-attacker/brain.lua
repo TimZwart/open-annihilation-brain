@@ -6,10 +6,15 @@
 -- Orders given in a hook take effect on the next tick.
 --
 -- Do not call this table `brain`: that would shadow the global `brain`.
-local computations = require("computations")
+local cp = require("computations")
+local ut = require("unittypes")
+local bu = require("buildunits")
+local li = require("listutil")
+local mn = require("mental_notebook")
+local mi = require("misc")
+
 local firstStep = true
 local commander = nil
-local futureIdleEnergyBalance = 25
 local futureIdleMetalBalance = 1
 local amountOfShipyards = 0
 local amountOfAdvShipyards = 0
@@ -20,11 +25,17 @@ local targetPlayerInfo = nil
 local energyFactor = 1
 local wavefactor = 1
 local initial_attack_wave_size = 4
+local fleeingUnits = {}
 
 local lastcellx = 0
 local lastcellz = 0
+local lastcellwaterx = 0
+local lastcellwaterz = 0
 local xbuilddirection = 1
 local zbuilddirection = 1
+local xwaterbuilddirection = 1
+local zwaterbuilddirection = 1
+
 local tanks = 0
 local numComs = 0
 local numAdvCons = 0
@@ -44,10 +55,15 @@ local targetPlayerComposition = {lighttanks=0, anti_swarm=0, mediumtanks=0, comb
 local amountOfAA = 0
 
 local debugChat = true -- tools/pack.ps1 sets this to false in the published package
+
+local dangerZones = {}
+local defensiveZones = {}
+
 local stepfunctionRunning = false
 local hooks = {}
 
 local non_land_map = nil
+local unit_limit = 250
 
 local function debugPrint(text)
     if debugChat then
@@ -60,6 +76,7 @@ local function cellpostoworldposwhenplacingbuilding (cx, cz, building_name)
     local building_record = units[building_name]
     return {x=cx*16+building_record.footprintx*8, z=cz*16+building_record.footprintz*8}
 end
+
 local function israndomstartpositions()
     if targetPlayerInfo ~= nil then
         return targetPlayerInfo.start_x == nil
@@ -68,24 +85,23 @@ local function israndomstartpositions()
         return nil
     end
 end
-local function buildMetalExtractorWith(builder)
-    local buildlist = game.build_list(builder.type)
-    local building_name = nil
-    if(me.side_name == "ARM") then
-        building_name = "ARMMEX"
-    end
-    if (me.side_name == "CORE") then
-        building_name = "CORMEX"
-    end
-    local buildercellpos = computations.worldpostocellpos(builder.position.x, builder.position.z)
-    table.sort(metal_spots, function (a, b) return computations.square(a.cx - buildercellpos.x) + computations.square(a.cz - buildercellpos.z) < computations.square(b.cx - buildercellpos.x) + computations.square(b.cz - buildercellpos.z) end)
-    local the_spot = nil
-    for _, spot in ipairs(metal_spots) do
+
+local function determineClosestMetalSpot(builder, building_name, list_of_metal_spots)
+    local buildercellpos = cp.worldpostocellpos(builder.position.x, builder.position.z) 
+    table.sort(list_of_metal_spots, function (a, b) return cp.distsquared_in_cells(a, {cx=buildercellpos.x, cz=buildercellpos.z}) < cp.distsquared_in_cells(b, {cx=buildercellpos.x, cz=buildercellpos.z}) end) 
+    local the_spot = nil 
+    for _, spot in ipairs(list_of_metal_spots) do
         if(brain.site(building_name, spot.cx, spot.cz)) then
             the_spot = spot
             break
         end
     end
+    return the_spot
+end
+
+local function buildMetalExtractorWith(builder)
+    local building_name = ut.determinemetalextractorname()
+    local the_spot = determineClosestMetalSpot(builder, building_name, metal_spots)
     if the_spot ~= nil then
         local cx_placed, cz_placed, xplaced, zplaced = brain.place(building_name, cellpostoworldposwhenplacingbuilding(the_spot.cx, the_spot.cz, building_name), 200)
         if( cx_placed ~= the_spot.cx or cz_placed ~= the_spot.cz) then
@@ -100,23 +116,8 @@ local function buildMetalExtractorWith(builder)
 end
 
 local function buildUnderWaterMetalExtractorWith(builder)
-    local buildlist = game.build_list(builder.type)
-    local building_name = nil
-    if(me.side_name == "ARM") then
-        building_name = "ARMUWMEX"
-    end
-    if (me.side_name == "CORE") then
-         building_name = "CORUWMEX"
-    end
-    local buildercellpos = computations.worldpostocellpos(builder.position.x, builder.position.z) 
-    table.sort(underwater_metal_spots, function (a, b) return computations.square(a.cx - buildercellpos.x) + computations.square(a.cz - buildercellpos.z) < computations.square(b.cx - buildercellpos.x) + computations.square(b.cz - buildercellpos.z) end) 
-    local the_spot = nil 
-    for _, spot in ipairs(underwater_metal_spots) do
-        if(brain.site(building_name, spot.cx, spot.cz)) then
-            the_spot = spot
-            break
-        end
-    end
+    local building_name = ut.determineunderwatermetalextractorname()
+    local the_spot = determineClosestMetalSpot(builder, building_name, underwater_metal_spots)
     if the_spot ~= nil then
         local cx_placed, cz_placed, xplaced, zplaced = brain.place(building_name, cellpostoworldposwhenplacingbuilding(the_spot.cx, the_spot.cz, building_name), 200) 
         if( cx_placed ~= the_spot.cx or cz_placed ~= the_spot.cz) then
@@ -129,22 +130,19 @@ local function buildUnderWaterMetalExtractorWith(builder)
     end
 end
 
-local function buildGenericThingWithBuilder(builder, armthingname, corethingname, runtankcanmoveoutofplantcheck, unittypetocheck)
-    local buildlist = game.build_list(builder.type)
-    local building_name = nil
-    if(me.side_name == "ARM") then
-        building_name = armthingname
+local function findplaceforbuilding(builder, building_name, runtankcanmoveoutofplantcheck, unittypetocheck, iswater)
+    local lastcellxcopy = lastcellx
+    local lastcellzcopy = lastcellz
+    local xbuilddirectioncopy = xbuilddirection
+    local zbuilddirectioncopy = zbuilddirection
+    if iswater then
+        lastcellxcopy = lastcellwaterx
+        lastcellzcopy = lastcellwaterz
+        xbuilddirectioncopy = xwaterbuilddirection
+        zbuilddirectioncopy = zwaterbuilddirection
     end
-    if (me.side_name == "CORE") then
-        building_name = corethingname
-    end
-
-    local building_record = nil
-    for _, buildable in ipairs(buildlist) do
-        if(buildable.unitname == building_name) then
-            building_record = buildable
-        end
-    end
+    local building_record = units[building_name]
+    local resultFromSite = nil
     if (building_record ~= nil) then
         local loopcounter = 0
         local placeInCellsX = nil
@@ -152,60 +150,100 @@ local function buildGenericThingWithBuilder(builder, armthingname, corethingname
         repeat
             if loopcounter > 400 then
                 debugPrint("Could not find a place to build " .. building_name)
-                return false
+                return nil
             end
-            placeInCellsX = lastcellx+(ownPlayerInfo.start_x:floor() - 10)//16 
-            placeInCellsZ = lastcellz+(ownPlayerInfo.start_z:floor() - 10)//16
-            if xbuilddirection > 0 and game.map.width - placeInCellsX < 10 then
-                xbuilddirection = -1
+            placeInCellsX = lastcellxcopy+(ownPlayerInfo.start_x:floor() - 10)//16
+            placeInCellsZ = lastcellzcopy+(ownPlayerInfo.start_z:floor() - 10)//16
+            if xbuilddirectioncopy > 0 and game.map.width - placeInCellsX < 10 then
+                xbuilddirectioncopy = -1
             end
-            if xbuilddirection < 0 and placeInCellsX < 10 then
-                xbuilddirection = 1
+            if xbuilddirectioncopy < 0 and placeInCellsX < 10 then
+                xbuilddirectioncopy = 1
             end
-            if zbuilddirection > 0 and game.map:height() - placeInCellsZ < 10 then
-                zbuilddirection = -1
+            if zbuilddirectioncopy > 0 and game.map:height() - placeInCellsZ < 10 then
+                zbuilddirectioncopy = -1
             end
-            if zbuilddirection < 0 and placeInCellsZ < 10 then
-                zbuilddirection = 1
+            if zbuilddirectioncopy < 0 and placeInCellsZ < 10 then
+                zbuilddirectioncopy = 1
             end
             if loopcounter % 2 == 0 then
-                lastcellx = lastcellx + xbuilddirection * 4 -- allow some spacing, not guaranteed because we have to use .place to get the final build place
+                lastcellxcopy = lastcellxcopy + xbuilddirectioncopy * 4 -- allow some spacing, not guaranteed because we have to use .place to get the final build place
             else
-                lastcellz = lastcellz + zbuilddirection * 4 
+                lastcellzcopy = lastcellzcopy + zbuilddirectioncopy * 4 
             end
             loopcounter = loopcounter + 1
-            local resultFromSite = brain.site(building_record, placeInCellsX, placeInCellsZ) and (not runtankcanmoveoutofplantcheck or game.map:passable(unittypetocheck, placeInCellsX, placeInCellsZ+building_record.footprintz*2) == 3) -- check the cell under it so that vehhicles can leave a plant if needed
+            resultFromSite = brain.site(building_record, placeInCellsX, placeInCellsZ) and (not runtankcanmoveoutofplantcheck or game.map:passable(unittypetocheck, placeInCellsX, placeInCellsZ+building_record.footprintz*2) == 3) -- check the cell under it so that vehhicles can leave a plant if needed
+            for _, dangerzone in ipairs(dangerZones) do
+                if cp.distsquared(cp.cellposcentretoworldpos(placeInCellsX, placeInCellsZ), dangerzone) < cp.square(dangerzone.range) then
+                    resultFromSite = false
+                    break
+                end
+            end
         until resultFromSite
-        local _, _, xplaced, zplaced = brain.place(building_record, cellpostoworldposwhenplacingbuilding(placeInCellsX, placeInCellsZ, building_name), 200)
-        return builder:build(building_record, {x=xplaced, z=zplaced})
+        return {resultFromSite=resultFromSite, placeInCellsX=placeInCellsX, placeInCellsZ=placeInCellsZ, lastcellx=lastcellxcopy, lastcellz=lastcellzcopy, xbuilddirection=xbuilddirectioncopy, zbuilddirection=zbuilddirectioncopy}
     else
-        return false
+        return nil
     end
 end
+
+local function buildGenericThingWithBuilder(builder, armthingname, corethingname, runtankcanmoveoutofplantcheck, unittypetocheck)
+    local building_name = ut.determinename(armthingname, corethingname)
+    local iswater = ut.iswater(building_name)
+    local resultfromfind = findplaceforbuilding(builder, building_name, runtankcanmoveoutofplantcheck, unittypetocheck, iswater)
+    if resultfromfind == nil then
+        return false
+    end
+    local placeInCellsX= resultfromfind.placeInCellsX
+    local placeInCellsZ = resultfromfind.placeInCellsZ
+    debugPrint(builder.type.unitname .. " building " .. building_name)
+    if iswater then
+        lastcellwaterx = resultfromfind.lastcellx
+        lastcellwaterz = resultfromfind.lastcellz
+        xwaterbuilddirection = resultfromfind.xbuilddirection
+        zwaterbuilddirection = resultfromfind.zbuilddirection
+    else
+        debugPrint("changing lastcellx ".. lastcellx .. " to " .. resultfromfind.lastcellx)
+        debugPrint("changing lastcellz ".. lastcellz .. " to " .. resultfromfind.lastcellz)
+        lastcellx=resultfromfind.lastcellx
+        lastcellz=resultfromfind.lastcellz -- so we do not search these cells again as we already likely covered them all in buildings
+        xbuilddirection=resultfromfind.xbuilddirection
+        zbuilddirection=resultfromfind.zbuilddirection
+    end
+    local _, _, xplaced, zplaced = brain.place(building_name, cellpostoworldposwhenplacingbuilding(placeInCellsX, placeInCellsZ, building_name), 200)
+    -- under taucp it does not build and we want to find out why
+    debugPrint("returns from brain.place xplaced ".. tostring(xplaced) .. "zplaced" .. tostring(zplaced))
+    local retval = builder:build(building_name, {x=xplaced, z=zplaced})
+    debugPrint("return value from builder:build ".. tostring(retval))
+    if not retval then
+        debugPrint("reasons orders were refused ")
+        for reason, order_count in pairs(brain.order_counts("match")) do
+            debugPrint(reason .." - " .. order_count)
+        end
+    end
+    return retval
+end
+
 
 local function buildThingWithBuilder(builder, armthingname, corethingname, runtankcanmoveoutofplantcheck)
     return buildGenericThingWithBuilder(builder, armthingname, corethingname, runtankcanmoveoutofplantcheck, "CORGOL")
 end
 
 local function buildSolar(builder)
-    local started_building = buildThingWithBuilder(builder, "ARMSOLAR", "CORSOLAR", false)
-    if started_building then
-        futureIdleEnergyBalance = futureIdleEnergyBalance + 20 -- this is the energy production of a solar
+    local started_building = false
+    if game.mod.id == "taucp" then
+        started_building = buildThingWithBuilder(builder, "AAISOLAR", "CAISOLAR", false)
+    else
+        started_building = buildThingWithBuilder(builder, "ARMSOLAR", "CORSOLAR", false)
     end
     return started_building
 end
 
 local function buildMetalMaker(builder)
     local started_building = buildThingWithBuilder(builder, "ARMMAKR", "CORMAKR")
-    if started_building then
-        futureIdleEnergyBalance = futureIdleEnergyBalance - 60 -- this is the energy cost of a metal maker
-        futureIdleMetalBalance = futureIdleMetalBalance + 1 -- this is the metal production of a metal maker
-    end
     return started_building
 end
 
 local function buildThingWithFactory(vehicle_plant, armthingname, corethingname)
-    local buildlist = game.build_list(vehicle_plant.type)
     local unit_name = nil
     if(me.side_name == "ARM") then
         unit_name = armthingname
@@ -236,21 +274,151 @@ local function buildShipyard(builder)
     return started_building
 end
 
-local function buildTank(vehicle_plant)
-    buildThingWithVehiclePlant(vehicle_plant,"ARMFLASH", "CORGATOR")
-end
-
-local function buildAntiSwarm(vehicle_plant)
-    buildThingWithVehiclePlant(vehicle_plant, "ARMFLASH", "CORLEVLR")
-end
-
-local function buildMediumTank(vehicle_plant)
-    buildThingWithVehiclePlant(vehicle_plant,"ARMSTUMP", "CORRAID")
-end
-
 local function buildCons(vehicle_plant)
-    buildThingWithVehiclePlant(vehicle_plant,"ARMCV", "CORCV")
+    bu.buildThingWithVehiclePlant(vehicle_plant,"ARMCV", "CORCV")
     numComs = numComs + 1
+end
+
+local function getweaponrange(weapon)
+    return weapons[weapon].range
+end
+
+local function getmaxweaponrange(unit)
+    local weapon1 = unit.type.weapon1
+    local weapon2 = unit.type.weapon2
+    local weapon3 = unit.type.weapon3
+    local maxrange = 0
+    if weapon1 ~= nil and weapon1 ~= "" then
+        maxrange = getweaponrange(weapon1)
+    end 
+    if weapon2 ~= nil and weapon2 ~= "" then
+        local range = getweaponrange(weapon2)
+        if range > maxrange then
+            maxrange = range
+        end
+    end
+    if weapon3 ~= nil and weapon3 ~= "" then
+        local range = getweaponrange(weapon3)
+        if range > maxrange then
+            maxrange = range
+        end
+    end
+    return maxrange
+end
+
+local function trypositionsnear(unit, position)
+    if game.map:reachable(unit, position, unit.type) then
+        return true
+    end
+    local positiontotry = {x=position.x-getmaxweaponrange(unit), z=position.z}
+    if game.map:reachable(unit, positiontotry, unit.type) then
+        return true
+    end
+    local positiontotry = {x=position.x+getmaxweaponrange(unit), z=position.z}
+    if game.map:reachable(unit, positiontotry, unit.type) then
+        return true
+    end
+    local positiontotry = {x=position.x, z=position.z+getmaxweaponrange(unit)}
+    if game.map:reachable(unit, positiontotry, unit.type) then
+        return true
+    end
+    local positiontotry = {x=position.x, z=position.z-getmaxweaponrange(unit)}
+    if game.map:reachable(unit, positiontotry, unit.type) then
+        return true
+    end
+    return false
+end
+
+local function putreachabletargetsintable(ourunits, targets)
+    local reachabletargets = {}
+    for _, position in ipairs(targets) do
+        local reachable = true
+        for _, unit in ipairs(ourunits) do
+            if not trypositionsnear(unit, position) then
+                reachable = false
+            end
+        end
+        if reachable then
+            table.insert(reachabletargets, position)
+        end
+    end
+    return reachabletargets
+end
+
+local function addunittotargettables(owner, typename, strategictargets, targets, position)
+    if owner == targetPlayerInfo.player then
+        if ut.isresourcebuildingname(typename) then
+            table.insert(strategictargets, position)
+        end
+        -- debugPrint("added something to targets table")
+        table.insert(targets, position)
+    end
+end
+
+local function findtargetunits(ourunits)
+    local targets = {}
+    local strategictargets = {}
+    if lospermanent then 
+        if #me.seen == 0 then
+            debugPrint("los permamnent but we see no units weird")
+        end
+        for _, otherunit in ipairs(me.seen) do
+            debugPrint("me.seen is not completely empty")
+            addunittotargettables(otherunit.owner, otherunit.type.unitname, strategictargets, targets, otherunit.position)
+        end
+    else
+        for _, entry in ipairs(mn.mental_notebook) do
+            addunittotargettables(entry.owner, entry.typename, strategictargets, targets, entry.lastknownposition)
+        end
+    end
+    if #strategictargets > 0 then
+        targets = strategictargets -- if there are resource buildings those become targets
+    end
+    local weaktargets = {}
+    for _, position in ipairs(strategictargets) do
+        local positionasnumber = cp.positiontonumber(position)
+        local isweak = true
+        for _, dangerZone in ipairs(dangerZones) do
+            if cp.distsquared(positionasnumber, dangerZone) < cp.square(dangerZone.range) then
+                isweak = false
+                break
+            end
+        end
+        if isweak then
+            table.insert(weaktargets, position)
+        end
+    end
+    local reachabletargets = putreachabletargetsintable(ourunits, weaktargets)
+    if #reachabletargets > 0 then
+        return reachabletargets, true
+    end
+    reachabletargets = putreachabletargetsintable(ourunits, targets)
+    if #reachabletargets > 0 then
+        return reachabletargets, false
+    end
+    return targets, false
+    
+    -- for all enemy units
+    -- if metal extractor or moho
+    -- if solar or other energy building
+    -- if commander and we have a lot of units
+    -- if reachable by our units
+    -- if outside of danger zones
+    -- else just pick one lol
+end
+
+local function assigntargetstounits(ourunits, targets)
+    if #targets == 0 then
+        return false
+    end
+    local listsofunitspertarget = li.splitlists(ourunits, #targets)
+    for i, unitspertarget in ipairs(listsofunitspertarget) do
+        local target = targets[i]
+        for _, unit in ipairs(unitspertarget) do
+            unit:move(target)
+        end
+    end
+    return true
 end
 
 local function computetargetcoordinates()
@@ -271,7 +439,7 @@ local function computetargetcoordinates()
             local startx = ownPlayerInfo.start_x
             local startz = ownPlayerInfo.start_z
             for _, start in ipairs(game.map:starts()) do
-                local distance = computations.square((startx - start.x)) + computations.square((startz - start.z))
+                local distance = cp.square((startx - start.x)) + cp.square((startz - start.z))
                 if distance:tonumber() > farthestdistance then
                     farthestdistance = distance:tonumber()
                     farthest_starting_point = {x=start.x, z=start.z}
@@ -287,15 +455,139 @@ local function computetargetcoordinates()
     return targetx, targetz    
 end
 
-local function isenemycommanderseen()
-    for _, otherunit in ipairs(me.seen) do
-        if otherunit.owner == targetPlayerInfo.player and isOneOutOfTwoTypes("ARMCOM", "CORCOM") then
-            return true
+local function target(ourunits)
+    local targets, isweak = findtargetunits(ourunits)
+    if isweak then
+        debugPrint("weak targets found dividing up units and going")
+        assigntargetstounits(ourunits, targets)
+    else
+        -- no weak targets, so attack with everything
+        local target = nil
+        if #targets == 0 then
+            debugPrint("no targets found targetting the old way")
+            local targetx, targetz = computetargetcoordinates()
+            target = {x=targetx, z=targetz}
+        else
+            local targetindex = math.random(1, #targets)
+            target =targets[targetindex]
+        end
+        for _, unit in ipairs(ourunits) do
+            unit:move(target)
         end
     end
-    return false
 end
 
+local function updatedangerzones()
+    dangerZones = {} -- just wipe it and rebuild
+    for _, unit in ipairs(me.seen) do
+        if unit.owner ~= nil and unit.owner ~= ownPlayerInfo.player and not me:allied(unit.owner) and unit.type.canattack then
+            table.insert(dangerZones, {x=unit.position.x:tonumber(), z=unit.position.z:tonumber(), range=getmaxweaponrange(unit), unit=unit})
+        end
+    end
+end
+
+local function determineClosestSafeZone(position)
+    local closest_distance = math.maxinteger
+    local closestDefensiveZone = nil
+    for _, safeZone in ipairs(defensiveZones) do
+        local distsq = cp.distsquared(safeZone, position)
+        if  distsq < closest_distance then
+            closest_distance = distsq
+            closestDefensiveZone = safeZone
+        end
+    end
+    return closestDefensiveZone
+end
+
+local function ifclosetodangermovetosafety()
+    -- for all own units
+    for _, unit in ipairs(me:units()) do
+        local isfleeing = false
+        for _, fleeing in ipairs(fleeingUnits) do
+            if fleeing.unit == unit then
+                isfleeing = true
+            end
+        end
+        if not isfleeing and ut.isConstructionUnit(unit) then
+            for _, dangerZone in ipairs(dangerZones) do
+                if cp.distsquared({x=unit.position.x:tonumber(), z=unit.position.z:tonumber()}, dangerZone) < cp.square(dangerZone.range) then
+                    -- construction unit in a danger zone
+                    local closestSafeZone = determineClosestSafeZone(cp.positiontonumber(unit.position))
+                    if closestSafeZone ~= nil then
+                        unit:move(cp.floorxz(closestSafeZone))
+                        table.insert(fleeingUnits, {unit=unit, destinationZone=closestSafeZone})
+                    else
+                        local unitpos = cp.positiontonumber(unit.position)
+                        -- flee in the opposite direction to the dangerzone
+                        -- compute difference vector
+                        local direction = cp.vectorminus(unitpos, dangerZone)
+                        -- instersect the directional vector with the edge of the map
+                        -- sla over als direction.x 0 is
+                        -- unitpos.x + s * direction.x = 0
+                        -- unitpos.x = - s *direction.x
+                        -- -unitpos.x / direction.x = s -- een van de vier intersecties
+                        local s1 
+                        if direction.x == 0 then
+                            s1 = -1
+                        else
+                            s1= -unitpos.x /direction.x
+                        end
+                        -- -unitpos.z / direction.z = s -- tweede
+                        local s2 
+                        if direction.z == 0 then
+                            s2 = -1
+                        else
+                            s2= -unitpos.z /direction.z
+                        end
+
+                        local maxx = game.map.world_width
+                        local maxz = game.map.world_height
+                        local s3,s4
+                        if direction.x == 0 then
+                            s3 = -1
+                        else
+                            s3= (maxx - unitpos.x) /direction.x
+                        end
+                        if direction.z == 0 then
+                            s4 = -1
+                        else
+                            s4= (maxz - unitpos.z) /direction.z
+                        end
+                        local positiveSs = {}
+                        if s1 >= 0 then
+                            table.insert(positiveSs, s1)
+                        end
+                        if s2 >= 0 then
+                            table.insert(positiveSs, s2)
+                        end
+                        if s3 >= 0 then
+                            table.insert(positiveSs, s3)
+                        end
+                        if s4 >= 0 then
+                            table.insert(positiveSs, s4)
+                        end
+                        -- unitpos.x + s * direction.x = maxx
+                        -- s*direction.x = maxx - unitspos.x
+                        -- s = (maxx - unitpos.x) /direction.x --derde
+                        -- s = (maxz - unitpos.z) /direction.z --vierde
+                        -- neem de positieve twee en daarna het minimum voor de definitieve s
+                        local s = math.huge
+                        for _, si in ipairs(positiveSs) do
+                            if si < s then
+                                s = si
+                            end
+                        end
+                        -- move naar unitpos + s * direction
+                        local positiontomove = cp.vectorplus(unitpos, cp.scalarmul(s, direction))
+                        unit:move(cp.floorxz(positiontomove))
+                        table.insert(fleeingUnits, {unit=unit, destinationZone=positiontomove})
+                    end
+                    break
+                end
+            end
+        end
+    end
+end
 
 
 local function step()
@@ -314,7 +606,7 @@ local function step()
                 end
             end
         end
-        lospermanent = isenemycommanderseen()
+        lospermanent = mi.islospermanent()
         local targetx, targetz = computetargetcoordinates()
         local reachable = game.map:reachable({x=ownPlayerInfo.start_x, z=ownPlayerInfo.start_z}, {x=targetx, z=targetz}, "CORGOL")
         if reachable == nil then
@@ -339,8 +631,19 @@ local function step()
             end
             metal_spots = land_metal_spots
         end
+        local buildlist = game.build_list(commander.type)
+        debugPrint("printing commanders build list of " .. #buildlist .. "entries")
+        for _, unitentry in ipairs(buildlist) do
+            debugPrint(unitentry.unitname)
+        end
         buildSolar(commander)
     end
+    -- update danger zones
+    -- danger zone is a coordinate and a radius
+    -- if los permamnent its just around any enemy units that can shoot that it can see.
+    updatedangerzones()
+    mn.update()
+    ifclosetodangermovetosafety()
 end
 
 local function energydifference()
@@ -385,7 +688,47 @@ local function buildLevel1WaterEcon(builder)
     return started_building_metal_producer
 end
 
-local function buildLevel1LandOrWater(builder)
+local function distance_to_metal_spot(builder, spot)
+    return cp.distsquared_in_cells(spot, cp.worldpostocellpos_respectsconvention(builder.position.x, builder.position.z))
+end
+
+local function determineDistanceForMetalExtractor(builder)
+    local closest_spot = determineClosestMetalSpot(builder, ut.determinemetalextractorname(), metal_spots)
+    if closest_spot == nil then
+        return math.huge
+    end
+    return distance_to_metal_spot(builder, closest_spot)
+end
+
+local function determineDistanceForUnderwaterMetalExtractor(builder)
+    local closest_spot = determineClosestMetalSpot(builder, ut.determineunderwatermetalextractorname(), underwater_metal_spots)
+    if closest_spot == nil then
+        return math.huge
+    end
+    return distance_to_metal_spot(builder, closest_spot)
+end
+
+local function determineDistanceForBuilding(builder, armbuildingname, corebuildingname) -- only for buildings placed according to the algo for generic base building
+    local building_name = ut.determinename(armbuildingname, corebuildingname)
+    local resultfromfind = findplaceforbuilding(builder, building_name, false, "XXX")
+    if resultfromfind == nil then
+        return math.maxinteger
+    end
+    return cp.distsquared_in_cells({cx=resultfromfind.placeInCellsX, cz=resultfromfind.placeInCellsZ}, cp.worldpostocellpos_respectsconvention(builder.position.x, builder.position.z))
+end
+
+local function determineDistanceForTidalGenerator(builder)
+    return determineDistanceForBuilding(builder, "ARMTIDE", "CORTIDE")
+end
+
+local function determineDistanceForSolarCollector(builder)
+    if game.mod.id == "taucp" then
+        return determineDistanceForBuilding(builder, "AAISOLAR", "CAISOLAR")    
+    end
+    return determineDistanceForBuilding(builder, "ARMSOLAR", "CORSOLAR")    
+end
+
+local function buildLevel1LandOrWaterEco(builder)
     local started_building_metal_producer = false
     if energydifference() > 4 * energyFactor then
         local distance_mex = determineDistanceForMetalExtractor(builder)
@@ -399,10 +742,24 @@ local function buildLevel1LandOrWater(builder)
     if not started_building_metal_producer then
         local distance_tidal_gen = determineDistanceForTidalGenerator(builder)
         local distance_solar_collector = determineDistanceForSolarCollector(builder)
-        if distance_solar_collector > distance_tidal_gen then
+        if distance_solar_collector < distance_tidal_gen then
             return buildSolar(builder)
         else
             return buildGenericThingWithBuilder(builder, "ARMTIDE", "CORTIDE")
+        end
+    end
+    return started_building_metal_producer
+end
+
+local function keepFleeingIfIdleAndNotReachedDestination(unit)
+    for index, fleeing in ipairs(fleeingUnits) do
+        if fleeing.unit == unit then
+            if cp.distsquared({x=unit.position.x:tonumber(), z=unit.position.z:tonumber()}, fleeing.destinationZone) > 1000 then
+                unit:move(cp.floorxz(fleeing.destinationZone))
+                return
+            else
+                table.remove(fleeingUnits, index)
+            end
         end
     end
 end
@@ -411,6 +768,8 @@ local function onComIdleAndEnergyBalanceUpdated()
     if not commander.alive then
         return
     end
+    -- if fleeing, might turn idle if attacked, just keep fleeing
+    keepFleeingIfIdleAndNotReachedDestination(commander)
     decisionalreadyplannedforcommander = false
     local started_building = false
     if metaldifference() > 5 and amountOfVehiclePlants + amountOfShipyards == 0 then
@@ -426,7 +785,7 @@ local function onComIdleAndEnergyBalanceUpdated()
             end
         end
     end
-    if not started_building and metaldifference() > 5 * ( 1 + amountOfVehiclePlants + amountOfShipyards) and energydifference() > 10 then
+    if not started_building and me:unit_count() <= 0.5*unit_limit and metaldifference() > 5 * ( 1 + amountOfVehiclePlants + amountOfShipyards) and energydifference() > 10 then
         if not non_land_map or amountOfVehiclePlants == 0 and amountOfShipyards >= 2 then
             started_building = buildVehiclePlant(commander)
         else
@@ -434,7 +793,11 @@ local function onComIdleAndEnergyBalanceUpdated()
         end
     end
     if not started_building then
-        started_building = buildLevel1Econ(commander)
+        if non_land_map then
+            started_building = buildLevel1LandOrWaterEco(commander)
+        else
+            started_building = buildLevel1Econ(commander)
+        end
     end
     if not started_building then
         brain.after(60, onComIdleAndEnergyBalanceUpdated) -- try again after a sec
@@ -445,23 +808,28 @@ local function onConsIdleAndEnergyBalanceUpdated(con)
     if not con.alive then
         return
     end
+    keepFleeingIfIdleAndNotReachedDestination(con)
     local started_building = false
     if targetPlayerComposition.combat_aircraft > amountOfAA and (me.metal > 10 and me.energy > 100 or metaldifference()>1 and energydifference()>2) then
         started_building = buildThingWithBuilder(con, "ARMRL", "CORRL")
         amountOfAA = amountOfAA + 1
     end
-    if not started_building and amountOfAdvVehiclePlants == 0 and metaldifference() > 5 and energydifference() > 10 or me.metal:tonumber() > 600 and me.energy:tonumber() > 1200 then
+    local advVehiclePlantsmetaldifferencefactor = 5
+    if non_land_map then
+        advVehiclePlantsmetaldifferencefactor = 10
+    end
+    if not started_building and me:unit_count() < 0.5* unit_limit and (amountOfAdvVehiclePlants == 0 and metaldifference() > advVehiclePlantsmetaldifferencefactor * (1+amountOfAdvVehiclePlants+amountOfShipyards+amountOfAdvShipyards+amountOfVehiclePlants) and energydifference() > 10 or not non_land_map and me.metal:tonumber() > 600 and me.energy:tonumber() > 1200) then
         started_building = buildThingWithBuilder(con, "ARMAVP", "CORAVP")
         if started_building then
             amountOfAdvVehiclePlants = amountOfAdvVehiclePlants + 1
         end
     end
     if not started_building then
-        debugPrint("not building adv vehicle plant bc energydifference is " .. energydifference())
-        debugPrint(" and metaldifference is " .. metaldifference())
-        debugPrint(" and me.metal is " .. me.metal:tonumber())
-        debugPrint(" and me.energy is " .. me.energy:tonumber())
-        debugPrint(" and amountOfAdvVehiclePlants is " .. amountOfAdvVehiclePlants)
+        print("not building adv vehicle plant bc energydifference is " .. energydifference())
+        print(" and metaldifference is " .. metaldifference())
+        print(" and me.metal is " .. me.metal:tonumber())
+        print(" and me.energy is " .. me.energy:tonumber())
+        print(" and amountOfAdvVehiclePlants is " .. amountOfAdvVehiclePlants)
         started_building = buildLevel1Econ(con)
     end
     if not started_building then
@@ -469,23 +837,51 @@ local function onConsIdleAndEnergyBalanceUpdated(con)
     end
 end
 
+local function buildAdvShipyard(conship)
+        local started_building = buildGenericThingWithBuilder(conship, "ARMASY", "CORASY", true, "ARMBATS")
+        if started_building then
+            amountOfAdvShipyards= amountOfAdvShipyards + 1
+        end
+        return started_building
+end
+
+local function buildShipyard(conship)
+        local started_building = buildGenericThingWithBuilder(conship, "ARMSY", "CORSY", true, "ARMBATS")
+        if started_building then
+            amountOfShipyards= amountOfShipyards + 1
+        end
+        return started_building
+end
+
 local function onConShipIdleAndEnergyBalanceUpdated(conship)
     if not conship.alive then
         return
     end
-    local started_building = false
-    if targetPlayerComposition.combat_aircraft > amountOfAA and (me.metal > 10 and me.energy > 100 or metaldifference()>1 and energydifference()>2) then
-        started_building = buildThingWithBuilder(conship, "ARMFRT", "CORFRT")
-        amountOfAA = amountOfAA + 1
+    local buildlist = game.build_list(conship.type)
+    debugPrint("printing construction ship build list of " .. #buildlist .. "entries")
+    for _, unitentry in ipairs(buildlist) do
+        debugPrint(unitentry.unitname)
     end
-    if not started_building and amountOfAdvShipyards == 0 and metaldifference() > 5 and energydifference() > 10 or me.metal:tonumber() > 600 and me.energy:tonumber() > 1200 then
-        started_building = buildGenericThingWithBuilder(conship, "ARMASY", "CORASY", true, "ARMBATS")
+
+    keepFleeingIfIdleAndNotReachedDestination(conship)
+    local started_building = false
+    if (amountOfAA == 0 or targetPlayerComposition.combat_aircraft > amountOfAA) and (me.metal > 10 and me.energy > 100 or metaldifference()>1 and energydifference()>2) then
+        --need at least one so we can retreat with cons units
+        started_building = buildThingWithBuilder(conship, "ARMFRT", "CORFRT")
         if started_building then
-            amountOfAdvShipyards= amountOfAdvShipyards + 1
+            amountOfAA = amountOfAA + 1
         end
     end
+    if not started_building and me:unit_count() < 0.5*unit_limit and
+    (amountOfAdvShipyards == 0 or amountOfShipyards > 2*amountOfAdvShipyards ) and 
+    ((metaldifference() > 5 and energydifference() > 10 or me.metal:tonumber() > 600) and me.energy:tonumber() > 1200 ) then
+        started_building = buildAdvShipyard(conship)
+    end
+    if not started_building and metaldifference() > 4 and energydifference() > 10 and game.mod.id ~= "taucp" then
+        started_building = buildShipyard(conship)
+    end
     if not started_building then
-        debugPrint("not building adv vehicle plant bc energydifference is " .. energydifference())
+        debugPrint("not building shipyard or adv shipyard bc energydifference is " .. energydifference())
         debugPrint(" and metaldifference is " .. metaldifference())
         debugPrint(" and me.metal is " .. me.metal:tonumber())
         debugPrint(" and me.energy is " .. me.energy:tonumber())
@@ -502,16 +898,17 @@ local function onVehiclePlantIdleAndEnergyBalanceUpdated(vehicle_plant)
         return
     end
     if metaldifference() > 5 and energydifference() > 10 or me.metal:tonumber() > 300 and me.energy:tonumber() > 600 then
-        if me.metal_produced:tonumber() > 11 + 10*numComs then
+        if me.metal_produced:tonumber() > 11 + 10*numComs and me:unit_count()<0.3*unit_limit then
             buildCons(vehicle_plant)
-        elseif targetPlayerComposition.lighttanks > targetPlayerComposition.anti_swarm and targetPlayerComposition.lighttanks > targetPlayerComposition.mediumtanks then
-            buildAntiSwarm(vehicle_plant)
-        elseif targetPlayerComposition.mediumtanks > targetPlayerComposition.lighttanks and targetPlayerComposition.mediumtanks > targetPlayerComposition.anti_swarm then
-            buildTank(vehicle_plant)
-        else
-            buildMediumTank(vehicle_plant)
+        elseif not non_land_map then
+            if targetPlayerComposition.lighttanks > targetPlayerComposition.anti_swarm and targetPlayerComposition.lighttanks > targetPlayerComposition.mediumtanks then
+                bu.buildAntiSwarm(vehicle_plant)
+            elseif targetPlayerComposition.mediumtanks > targetPlayerComposition.lighttanks and targetPlayerComposition.mediumtanks > targetPlayerComposition.anti_swarm then
+                bu.buildTank(vehicle_plant)
+            else
+                bu.buildMediumTank(vehicle_plant)
+            end
         end
-
     else
         debugPrint("not building tank bc energydifference is " .. energydifference() .. " and metaldifference is " .. metaldifference() .. " and me.metal is " .. me.metal:tonumber() .. " and me.energy is " .. me.energy:tonumber())
         brain.after(300, function() onVehiclePlantIdleAndEnergyBalanceUpdated(vehicle_plant) end) -- wait a second to see if the energy balance changes before we build something
@@ -529,7 +926,7 @@ local function onShipyardIdleAndEnergyBalanceUpdated(shipyard)
     if amountOfShipyards <= 2 and lospermanent then
         buildscoutships(shipyard) -- cant really afford to have shipyards idle at all if they can see everything because you can get overwhelmed very easily. one vs two scouts can mean game over.
     elseif metaldifference() > 5 and energydifference() > 10 or me.metal:tonumber() > 300 and me.energy:tonumber() > 600 then
-        if me.metal_produced:tonumber() > 11 + 10*numConships then
+        if me:unit_count() < 0.3*unit_limit and metaldifference() > 11 + 12*numConships then
             buildThingWithFactory(shipyard, "ARMCS", "CORCS")
             numConships = numConships + 1
         else
@@ -546,7 +943,7 @@ local function onAdvShipyardIdleAndEnergyBalanceUpdated(shipyard)
         return
     end
     if metaldifference() > 5 and energydifference() > 10 or me.metal:tonumber() > 300 and me.energy:tonumber() > 600 then
-        if me.metal_produced:tonumber() > 11 + 10*numAdvConsSubs then
+        if me:unit_count() < 0.5*unit_limit and me.metal_produced:tonumber() > 11 + 10*numAdvConsSubs  then
             buildThingWithFactory(shipyard, "ARMACSUB", "CORACSUB")
             numAdvConsSubs = numAdvConsSubs + 1
         else
@@ -593,26 +990,20 @@ local function onAdvancedVehiclePlantIdleAndEnergyBalanceUpdated(vehicle_plant)
         return
     end
     if metaldifference() > 5 and energydifference() > 10 or me.metal:tonumber() > 400 and me.energy:tonumber() > 800 then
-        if me.metal_produced:tonumber() > 25 + 10*numAdvCons then
+        if me:unit_count() < 0.5*unit_limit and (not non_land_map and me.metal_produced:tonumber() > 25 + 10*numAdvCons or non_land_map and metaldifference() > 20+10*numAdvCons ) then
             buildAdvancedCons(vehicle_plant)
-        else
+        elseif not non_land_map then
             buildThingWithAdvancedVehiclePlant(vehicle_plant,"ARMLATNK", "CORGOL")
+        else
+            buildThingWithAdvancedVehiclePlant(vehicle_plant, "ARMCROC", "CORSEAL")
         end
     else
         debugPrint("not building lvl 2 unit bc energydifference is " .. energydifference() .. " and metaldifference is " .. metaldifference() .. " and me.metal is " .. me.metal:tonumber() .. " and me.energy is " .. me.energy:tonumber())
         brain.after(300, function() onAdvancedVehiclePlantIdleAndEnergyBalanceUpdated(vehicle_plant) end) -- wait a second to see if the energy balance changes before we build something
     end
 end
-local function isOneOutOfTwoTypes(unit, armthingname, corethingname)
-   return unit.type.unitname == armthingname or unit.type.unitname == corethingname
-end
 
-local function isgroundcombatunit(unit)
-    return unit.type.unitname == "ARMFLASH" or unit.type.unitname == "CORGATOR" or unit.type.unitname == "ARMSTUMP" or unit.type.unitname == "CORRAID" or unit.type.unitname == "CORLEVLR" or unit.type.unitname == "ARMLATNK" or unit.type.unitname == "CORGOL"
-end
-local function isnavalcombatunit(unit)
-    return isOneOutOfTwoTypes(unit, "ARMPT", "CORPT") or isOneOutOfTwoTypes(unit, "ARMBATS", "CORBATS") or isOneOutOfTwoTypes(unit, "ARMMSHIP", "CORMSHIP") or isOneOutOfTwoTypes(unit, "ARMCRUS", "CORCRUS")
-end
+
 
 -- Before the first tick. Return true, or a string the player sees as the
 -- reason this brain does not fit the game.
@@ -649,52 +1040,65 @@ function hooks.onUnitFinished(unit, builder)
     if not unit.alive then
         return
     end
+
     if unit.type.unitname == "ARMVP" or unit.type.unitname == "CORVP" then
         brain.after(60, function() onVehiclePlantIdleAndEnergyBalanceUpdated(unit) end) -- wait a second to see if the energy balance changes before we build something
     end
     if unit.type.unitname == "ARMAVP" or unit.type.unitname == "CORAVP" then
         brain.after(60, function() onAdvancedVehiclePlantIdleAndEnergyBalanceUpdated(unit) end) -- wait a second to see if the energy balance changes before we build something
     end
-    if isOneOutOfTwoTypes(unit, "ARMSY", "CORSY") then
+
+    if ut.isOneOutOfTwoTypes(unit, "ARMSY", "CORSY") then
         brain.after(60, function() onShipyardIdleAndEnergyBalanceUpdated(unit) end) -- wait a second to see if the energy balance changes before we build something
     end
-    if isOneOutOfTwoTypes(unit, "ARMASY", "CORASY") then
+
+    if ut.isOneOutOfTwoTypes(unit, "ARMASY", "CORASY") then
         brain.after(60, function() onAdvShipyardIdleAndEnergyBalanceUpdated(unit) end) -- wait a second to see if the energy balance changes before we build something
     end
 
     if builder ~= nil and builder.alive and (builder.type.unitname == "ARMVP" or builder.type.unitname == "CORVP") then
         brain.after(60, function() onVehiclePlantIdleAndEnergyBalanceUpdated(builder) end) -- wait a second to see if the energy balance changes before we build something
     end
+
     if builder ~= nil and builder.alive and (builder.type.unitname == "ARMAVP" or builder.type.unitname == "CORAVP") then
         brain.after(60, function() onAdvancedVehiclePlantIdleAndEnergyBalanceUpdated(builder) end) -- wait a second to see if the energy balance changes before we build something
     end
-    if builder ~= nil and builder.alive and isOneOutOfTwoTypes(builder, "ARMSY", "CORSY") then
+
+    if builder ~= nil and builder.alive and ut.isOneOutOfTwoTypes(builder, "ARMSY", "CORSY") then
         brain.after(60, function() onShipyardIdleAndEnergyBalanceUpdated(builder) end) -- wait a second to see if the energy balance changes before we build something
     end
-    if builder ~= nil and builder.alive and isOneOutOfTwoTypes(builder, "ARMASY", "CORASY") then
+
+    if builder ~= nil and builder.alive and ut.isOneOutOfTwoTypes(builder, "ARMASY", "CORASY") then
         brain.after(60, function() onAdvShipyardIdleAndEnergyBalanceUpdated(builder) end) -- wait a second to see if the energy balance changes before we build something
     end
 
-    if isgroundcombatunit(unit) or isnavalcombatunit(unit) then
+    if ut.isOneOutOfTwoTypes(unit, "ARMRL", "CORRL") or ut.isOneOutOfTwoTypes(unit, "ARMFRT", "CORFRT") then
+        table.insert(defensiveZones, {x=unit.position.x:tonumber(), z=unit.position.z:tonumber(), range=getweaponrange(unit.type.weapon1), unit=unit})
+    end
+
+    if ut.isgroundcombatunit(unit) or ut.isnavalcombatunit(unit) then
         tanks = tanks + 1
-        if tanks > initial_attack_wave_size * wavefactor then
+        local attackunits = {}
+        for _, tank in ipairs(me:units()) do
+            if (ut.isgroundcombatunit(tank) or ut.isnavalcombatunit(tank)) and tank.finished then
+                table.insert(attackunits, tank)
+--                    local x = targetx + math.random(-100, 100)
+--                    local z = targetz + math.random(-100, 100)
+--                    tank:move({x=x, z=z})
+            end
+        end
+        if #attackunits > initial_attack_wave_size * wavefactor then
             wavefactor = wavefactor * 1.3
             -- attack with tanks
-            local targetx, targetz = computetargetcoordinates()
-            for _, tank in ipairs(me:units()) do
-                if (isgroundcombatunit(tank) or isnavalcombatunit(tank)) and tank.finished then
-                    local x = targetx + math.random(-100, 100)
-                    local z = targetz + math.random(-100, 100)
-                    tank:move({x=x, z=z})
-                end
-            end
+            -- local targetx, targetz = computetargetcoordinates()
+            target(attackunits)
+        end
+        if me:unit_count() > 0.9*unit_limit then
+            target(attackunits)
         end
     end
 end
 
-local function iscombataircraft(unit)
-    return unit.type.unitname == "ARMBRAWL" or unit.type.unitname == "ARMHAWK" or unit.type.unitname == "ARMPNIX" or unit.type.unitname == "ARMFIG" or unit.type.unitname == "ARMSFIG" or unit.type.unitname == "CORVAMP" or unit.type.unitname == "CORVENG" or unit.type.unitname == "CORSHAD" or unit.type.unitname == "CORAPE" or unit.type.unitname == "CORHURC" or unit.type.unitname == "CORSFIG"
-end
 
 -- kind is "weapon", "paralyze", "heal" or "environment".
 function hooks.onUnitDamaged(unit, attacker, amount, kind)
@@ -702,6 +1106,27 @@ end
 
 -- Also fires for allies' deaths and seen enemies' deaths.
 function hooks.onUnitDestroyed(unit, killer, wreck)
+    local indextoremove = -1
+    for i, defensiveZone in ipairs(defensiveZones) do
+        if defensiveZone.unit == unit then
+            -- remove from defensiveZones
+            indextoremove = i
+        end
+    end
+    if indextoremove ~= -1 then
+        table.remove(defensiveZones, indextoremove)
+    end
+    for index, fleeing in ipairs(fleeingUnits) do
+        if unit == fleeing.unit then
+            table.remove(fleeingUnits, index)
+        end
+    end
+    for index, dangerZone in ipairs(dangerZones) do
+        if unit == dangerZone.unit then
+            table.remove(dangerZones, index)
+        end
+    end
+    mn.updateunitdestroyed(unit)
 end
 
 function hooks.onUnitGiven(unit, old, from, to)
@@ -718,7 +1143,7 @@ function hooks.onUnitIdle(unit)
     if unit.type.unitname == "ARMCV" or unit.type.unitname == "CORCV" then
         brain.after(60, function() onConsIdleAndEnergyBalanceUpdated(unit) end) -- wait a second to see if the energy balance changes before we build something
     end
-    if isOneOutOfTwoTypes(unit, "ARMCS", "CORCS") then
+    if ut.isOneOutOfTwoTypes(unit, "ARMCS", "CORCS") then
         brain.after(60, function() onConShipIdleAndEnergyBalanceUpdated(unit) end) -- wait a second to see if the energy balance changes before we build something
     end
     -- vehicle_plants do not become idle
@@ -747,7 +1172,7 @@ function hooks.onUnitSeen(unit)
             targetPlayerComposition.anti_swarm = targetPlayerComposition.anti_swarm + 1
         elseif unit.type.unitname == "ARMSTUMP" or unit.type.unitname == "CORRAID" then
             targetPlayerComposition.mediumtanks = targetPlayerComposition.mediumtanks + 1
-        elseif iscombataircraft(unit) then
+        elseif ut.iscombataircraft(unit) then
             targetPlayerComposition.combat_aircraft = targetPlayerComposition.combat_aircraft + 1
         end
     end

@@ -17,6 +17,7 @@ tags:
 # The brain names base-game Arm and Core units, so it plays the base game.
 works-with:
   - "ta-3.1c"
+  - "taucp"
 levels:
   - id: easy
     name: Easy
