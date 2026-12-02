@@ -61,6 +61,11 @@ local function fillunitnametablewith(rolename, armname, corename)
     unitnametable[rolename]["ta-3.1c"]["ARM"] = armname
     unitnametable[rolename]["ta-3.1c"]["CORE"] = corename
 end
+local function fillunitnametablewithtazero(rolename, armname, corename, gokname)
+    unitnametable[rolename]["ta-zero"]["ARM"] = armname
+    unitnametable[rolename]["ta-zero"]["CORE"] = corename
+    unitnametable[rolename]["ta-zero"]["GOK"] = gokname
+end
 
 fillunitnametablewithdefault("metalextractor")
 unitnametable["metalextractor"]["ta-3.1c"]["ARM"] = "ARMMEX"

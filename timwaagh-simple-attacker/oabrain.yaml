@@ -18,6 +18,7 @@ tags:
 works-with:
   - "ta-3.1c"
   - "taucp"
+  - "ta-zero"
 levels:
   - id: easy
     name: Easy
