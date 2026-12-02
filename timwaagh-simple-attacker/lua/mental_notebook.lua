@@ -3,8 +3,8 @@ local moduletable = {}
 moduletable.mental_notebook = {}
 
 local function updateentry(entry)
-    if not entry.unit.position then
-        entry.lastseen = me.tick 
+    if entry.unit.position then
+        entry.lastseen = me.tick
         entry.lastknownposition = entry.unit.position
     end
 end
@@ -21,7 +21,7 @@ function moduletable.update ()
                 end
             end
             if not isinnotebook then
-                table.insert(moduletable.mental_notebook, {unit=unit, owner=unit.owner, typename=unit.type.name, lastknownposition=unit.position, lastseen=me.tick})
+                table.insert(moduletable.mental_notebook, {unit=unit, owner=unit.owner, typename=unit.type.unitname, lastknownposition=unit.position, lastseen=me.tick})
             end
         end
     end

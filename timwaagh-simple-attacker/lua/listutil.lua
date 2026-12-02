@@ -8,9 +8,9 @@ function moduletable.splitlists(list, amount)
     end
     local listoflists = {}
     if #list < amount then
-        for i = 1, i == amount do
+        for i = 1, amount do
             local listi = {}
-            if i < #list then
+            if i <= #list then
                 table.insert(listi, list[i])
             end
             table.insert(listoflists, listi)
@@ -26,6 +26,21 @@ function moduletable.splitlists(list, amount)
         table.insert(listoflists[listnumbertoaddto], elem)
     end
     return listoflists
+end
+
+function moduletable.flatten(list) -- order not guaranteed
+    local flattened = {}
+    for _, elem in pairs(list) do
+        if type(elem) == "table" then
+            local innerflattened = moduletable.flatten(elem)
+            for _, subelem in ipairs(innerflattened) do
+                table.insert(flattened, subelem)
+            end
+        else
+            table.insert(flattened, elem)
+        end
+    end
+    return flattened
 end
 
 return moduletable

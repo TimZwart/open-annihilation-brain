@@ -363,8 +363,10 @@ local function findtargetunits(ourunits)
             debugPrint("los permamnent but we see no units weird")
         end
         for _, otherunit in ipairs(me.seen) do
-            debugPrint("me.seen is not completely empty")
-            addunittotargettables(otherunit.owner, otherunit.type.unitname, strategictargets, targets, otherunit.position)
+            if otherunit.type ~= nil then --perhaps can be nil for units that recently died
+                debugPrint("me.seen is not completely empty")
+                addunittotargettables(otherunit.owner, otherunit.type.unitname, strategictargets, targets, otherunit.position)
+            end
         end
     else
         for _, entry in ipairs(mn.mental_notebook) do
