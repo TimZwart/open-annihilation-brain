@@ -2,12 +2,30 @@
     "version": "2.0.0",
     "tasks": [
         {
+            "label": "Watch in Brain Lab",
+            "detail": "Save, check, then start the Brain Lab match in lab.yaml",
+            "type": "process",
+            "command": "powershell.exe",
+            "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\tools\\lab.ps1"],
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": []
+        },
+        {
+            "label": "Brain Lab without a window",
+            "detail": "Play the lab.yaml match headless for 18000 ticks and print the report",
+            "type": "process",
+            "command": "powershell.exe",
+            "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\tools\\lab.ps1", "-Headless"],
+            "group": "build",
+            "problemMatcher": []
+        },
+        {
             "label": "Play against the brain",
-            "detail": "Save, check, install, then open a game room on Fullmoon against the brain",
+            "detail": "Save, check, install, then open a game room against the brain",
             "type": "process",
             "command": "powershell.exe",
             "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\tools\\play.ps1"],
-            "group": { "kind": "build", "isDefault": true },
+            "group": "build",
             "problemMatcher": []
         },
         {

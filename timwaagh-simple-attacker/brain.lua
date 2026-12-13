@@ -12,6 +12,7 @@ local bu = require("buildunits")
 local li = require("listutil")
 local mn = require("mental_notebook")
 local mi = require("misc")
+local modproperties = require("modproperties")
 
 local firstStep = true
 local commander = nil
@@ -52,6 +53,8 @@ local underwater_metal_spots = {}
 local decisionalreadyplannedforcommander = false
 
 local targetPlayerComposition = {lighttanks=0, anti_swarm=0, mediumtanks=0, combat_aircraft=0}
+
+local targetPlayerCompositionByUnitType = {}
 local amountOfAA = 0
 
 local debugChat = true -- tools/pack.ps1 sets this to false in the published package
@@ -108,6 +111,7 @@ local function buildMetalExtractorWith(builder)
             debugPrint("discepancy between what site() returned and what place() returned")
             debugPrint("Warning: buildMetalExtractorWith placed " .. building_name .. " at " .. cx_placed .. ", " .. cz_placed .. " instead of " .. the_spot.cx .. ", " .. the_spot.cz)
         end
+        debugPrint("building metal extractor at " .. xplaced .. ", " .. zplaced)
         return builder:build(building_name, {x=xplaced, z=zplaced})
     else
         debugPrint("Could not find a place to build " .. building_name)
@@ -123,12 +127,15 @@ local function buildUnderWaterMetalExtractorWith(builder)
         if( cx_placed ~= the_spot.cx or cz_placed ~= the_spot.cz) then
            debugPrint("discepancy between what site() returned and what place() returned") debugPrint("Warning: buildMetalExtractorWith placed " .. building_name .. " at " .. cx_placed .. ", " .. cz_placed .. " instead of " .. the_spot.cx .. ", " .. the_spot.cz)
         end
+        debugPrint("building underwater metal extractor at " .. xplaced .. ", " .. zplaced)
         return builder:build(building_name, {x=xplaced, z=zplaced})
     else
         debugPrint("Could not find a place to build " .. building_name)
         return false
     end
 end
+
+
 
 local function findplaceforbuilding(builder, building_name, runtankcanmoveoutofplantcheck, unittypetocheck, iswater)
     local lastcellxcopy = lastcellx
@@ -186,8 +193,8 @@ local function findplaceforbuilding(builder, building_name, runtankcanmoveoutofp
     end
 end
 
-local function buildGenericThingWithBuilder(builder, armthingname, corethingname, runtankcanmoveoutofplantcheck, unittypetocheck)
-    local building_name = ut.determinename(armthingname, corethingname)
+local function buildGenericThingWithBuilder(builder, buildingname, runtankcanmoveoutofplantcheck, unittypetocheck)
+    local building_name = buildingname
     local iswater = ut.iswater(building_name)
     local resultfromfind = findplaceforbuilding(builder, building_name, runtankcanmoveoutofplantcheck, unittypetocheck, iswater)
     if resultfromfind == nil then
@@ -224,42 +231,28 @@ local function buildGenericThingWithBuilder(builder, armthingname, corethingname
 end
 
 
-local function buildThingWithBuilder(builder, armthingname, corethingname, runtankcanmoveoutofplantcheck)
-    return buildGenericThingWithBuilder(builder, armthingname, corethingname, runtankcanmoveoutofplantcheck, "CORGOL")
+local function buildThingWithBuilder(builder, buildingname, runtankcanmoveoutofplantcheck)
+    return buildGenericThingWithBuilder(builder, buildingname, runtankcanmoveoutofplantcheck, ut.determineCommanderName())
 end
 
-local function buildSolar(builder)
-    local started_building = false
-    if game.mod.id == "taucp" then
-        started_building = buildThingWithBuilder(builder, "AAISOLAR", "CAISOLAR", false)
-    else
-        started_building = buildThingWithBuilder(builder, "ARMSOLAR", "CORSOLAR", false)
+local function buildFloatingMetalMaker(builder)
+    local building_name = ut.determinefloatingmetalmakername()
+    if building_name then
+        return buildGenericThingWithBuilder(builder, building_name, false, ut.determineCommanderName())
     end
-    return started_building
+    return false
+end
+local function buildSolar(builder)
+    return buildThingWithBuilder(builder, ut.determinesolarcollectorname(), false)
 end
 
 local function buildMetalMaker(builder)
-    local started_building = buildThingWithBuilder(builder, "ARMMAKR", "CORMAKR")
+    local started_building = buildThingWithBuilder(builder, ut.determinemetalmakername(), false)
     return started_building
 end
 
-local function buildThingWithFactory(vehicle_plant, armthingname, corethingname)
-    local unit_name = nil
-    if(me.side_name == "ARM") then
-        unit_name = armthingname
-    end
-    if(me.side_name == "CORE") then
-        unit_name = corethingname
-    end
-    vehicle_plant:queue(unit_name)
-end
-
-local function buildThingWithVehiclePlant(vehicle_plant, armthingname, corethingname)
-    buildThingWithFactory(vehicle_plant, armthingname, corethingname)
-end
-
 local function buildVehiclePlant(builder)
-    local started_building = buildThingWithBuilder(builder, "ARMVP", "CORVP", true)
+    local started_building = buildThingWithBuilder(builder, ut.determinevehicleplantname(), true)
     if started_building then
         amountOfVehiclePlants = amountOfVehiclePlants + 1
     end
@@ -267,16 +260,11 @@ local function buildVehiclePlant(builder)
 end
 
 local function buildShipyard(builder)
-    local started_building = buildGenericThingWithBuilder(builder, "ARMSY", "CORSY", true, "ARMBATS")
+    local started_building = buildGenericThingWithBuilder(builder, ut.determineshipyardname(), true, ut.determinedestroyername()) -- would prefer to use the largest ship but ta zero does not have a battleship
     if started_building then
         amountOfShipyards = amountOfShipyards + 1
     end
     return started_building
-end
-
-local function buildCons(vehicle_plant)
-    bu.buildThingWithVehiclePlant(vehicle_plant,"ARMCV", "CORCV")
-    numComs = numComs + 1
 end
 
 local function getweaponrange(weapon)
@@ -595,6 +583,7 @@ end
 local function step()
     if firstStep then
         debugPrint("Hello world!")
+        unit_limit = game.unit_limit
         firstStep = false
         if commander == nil then 
             commander = me:units()[1] -- outside of campaign scenarios and odd mods / mutators commander is going to be the only unit at the start. we assume death commander is game ends setting for now -- we also assume a two player game because otherwise a commander could die and a new unit of ours could occupy its place in the 'slots' list
@@ -610,7 +599,7 @@ local function step()
         end
         lospermanent = mi.islospermanent()
         local targetx, targetz = computetargetcoordinates()
-        local reachable = game.map:reachable({x=ownPlayerInfo.start_x, z=ownPlayerInfo.start_z}, {x=targetx, z=targetz}, "CORGOL")
+        local reachable = game.map:reachable({x=ownPlayerInfo.start_x, z=ownPlayerInfo.start_z}, {x=targetx, z=targetz}, ut.determinetankname())
         if reachable == nil then
             debugPrint("it cant be determined whether were on a land map")
         end
@@ -680,7 +669,7 @@ local function buildLevel1WaterEcon(builder)
         started_building_metal_producer = mex_build_started
         if not mex_build_started and energydifference() > 60 * energyFactor then -- at this point this is the actual engergy balance because the builder is idle and we waited 60 ticks for the energy balance to update. if we are still above 60 then we can build a metal maker
             debugPrint("building maker bc energydifference is " .. energydifference())
-            started_building_metal_producer = buildFloatingMetalMaker(builder)
+            started_building_metal_producer = buildFloatingMetalMaker(builder) -- crashing bug function does not exist yet
         end
     end
     if not started_building_metal_producer then
@@ -747,7 +736,7 @@ local function buildLevel1LandOrWaterEco(builder)
         if distance_solar_collector < distance_tidal_gen then
             return buildSolar(builder)
         else
-            return buildGenericThingWithBuilder(builder, "ARMTIDE", "CORTIDE")
+            return buildGenericThingWithBuilder(builder, ut.determinetidal)
         end
     end
     return started_building_metal_producer
@@ -813,7 +802,7 @@ local function onConsIdleAndEnergyBalanceUpdated(con)
     keepFleeingIfIdleAndNotReachedDestination(con)
     local started_building = false
     if targetPlayerComposition.combat_aircraft > amountOfAA and (me.metal > 10 and me.energy > 100 or metaldifference()>1 and energydifference()>2) then
-        started_building = buildThingWithBuilder(con, "ARMRL", "CORRL")
+        started_building = buildThingWithBuilder(con, ut.determinemissiletowername(), false)
         amountOfAA = amountOfAA + 1
     end
     local advVehiclePlantsmetaldifferencefactor = 5
@@ -821,7 +810,7 @@ local function onConsIdleAndEnergyBalanceUpdated(con)
         advVehiclePlantsmetaldifferencefactor = 10
     end
     if not started_building and me:unit_count() < 0.5* unit_limit and (amountOfAdvVehiclePlants == 0 and metaldifference() > advVehiclePlantsmetaldifferencefactor * (1+amountOfAdvVehiclePlants+amountOfShipyards+amountOfAdvShipyards+amountOfVehiclePlants) and energydifference() > 10 or not non_land_map and me.metal:tonumber() > 600 and me.energy:tonumber() > 1200) then
-        started_building = buildThingWithBuilder(con, "ARMAVP", "CORAVP")
+        started_building = buildThingWithBuilder(con, ut.determineadvancedvehicleplantname(), true)
         if started_building then
             amountOfAdvVehiclePlants = amountOfAdvVehiclePlants + 1
         end
@@ -847,14 +836,6 @@ local function buildAdvShipyard(conship)
         return started_building
 end
 
-local function buildShipyard(conship)
-        local started_building = buildGenericThingWithBuilder(conship, "ARMSY", "CORSY", true, "ARMBATS")
-        if started_building then
-            amountOfShipyards= amountOfShipyards + 1
-        end
-        return started_building
-end
-
 local function onConShipIdleAndEnergyBalanceUpdated(conship)
     if not conship.alive then
         return
@@ -869,14 +850,14 @@ local function onConShipIdleAndEnergyBalanceUpdated(conship)
     local started_building = false
     if (amountOfAA == 0 or targetPlayerComposition.combat_aircraft > amountOfAA) and (me.metal > 10 and me.energy > 100 or metaldifference()>1 and energydifference()>2) then
         --need at least one so we can retreat with cons units
-        started_building = buildThingWithBuilder(conship, "ARMFRT", "CORFRT")
+        started_building = buildThingWithBuilder(conship, ut.determinefloatingmissiletowername(), false)
         if started_building then
             amountOfAA = amountOfAA + 1
         end
     end
     if not started_building and me:unit_count() < 0.5*unit_limit and
     (amountOfAdvShipyards == 0 or amountOfShipyards > 2*amountOfAdvShipyards ) and 
-    ((metaldifference() > 5 and energydifference() > 10 or me.metal:tonumber() > 600) and me.energy:tonumber() > 1200 ) then
+    ((metaldifference() > 5 and energydifference() > 10 or me.metal:tonumber() > 600) and me.energy:tonumber() > 1200 ) and modproperties.hasT2Naval() then
         started_building = buildAdvShipyard(conship)
     end
     if not started_building and metaldifference() > 4 and energydifference() > 10 and game.mod.id ~= "taucp" then
@@ -901,7 +882,8 @@ local function onVehiclePlantIdleAndEnergyBalanceUpdated(vehicle_plant)
     end
     if metaldifference() > 5 and energydifference() > 10 or me.metal:tonumber() > 300 and me.energy:tonumber() > 600 then
         if me.metal_produced:tonumber() > 11 + 10*numComs and me:unit_count()<0.3*unit_limit then
-            buildCons(vehicle_plant)
+            bu.buildThingWithFactory(vehicle_plant, bu.builderunittobuildgivenfactory(vehicle_plant, game.mod))
+            numComs = numComs + 1
         elseif not non_land_map then
             if targetPlayerComposition.lighttanks > targetPlayerComposition.anti_swarm and targetPlayerComposition.lighttanks > targetPlayerComposition.mediumtanks then
                 bu.buildAntiSwarm(vehicle_plant)
@@ -917,22 +899,19 @@ local function onVehiclePlantIdleAndEnergyBalanceUpdated(vehicle_plant)
     end
 end
 
-local function buildscoutships(shipyard)
-    buildThingWithFactory(shipyard, "ARMPT", "CORPT")
-end
-
 local function onShipyardIdleAndEnergyBalanceUpdated(shipyard)
     if(shipyard.alive == false) then
         return
     end
     if amountOfShipyards <= 2 and lospermanent then
-        buildscoutships(shipyard) -- cant really afford to have shipyards idle at all if they can see everything because you can get overwhelmed very easily. one vs two scouts can mean game over.
+        bu.buildThingWithFactory(shipyard, ut.determinetypename(bu.unitroletobuildGivenfactory(targetPlayerComposition, shipyard, game.mod)))
+        --buildscoutships(shipyard) -- cant really afford to have shipyards idle at all if they can see everything because you can get overwhelmed very easily. one vs two scouts can mean game over.
     elseif metaldifference() > 5 and energydifference() > 10 or me.metal:tonumber() > 300 and me.energy:tonumber() > 600 then
         if me:unit_count() < 0.3*unit_limit and metaldifference() > 11 + 12*numConships then
-            buildThingWithFactory(shipyard, "ARMCS", "CORCS")
+            bu.buildThingWithFactory(shipyard, bu.builderunittobuildgivenfactory(shipyard, game.mod))
             numConships = numConships + 1
         else
-            buildscoutships(shipyard)
+            bu.buildThingWithFactory(shipyard, ut.determinetypename(bu.unitroletobuildGivenfactory(targetPlayerComposition, shipyard, game.mod)))
         end
     else
         debugPrint("not building ship bc energydifference is " .. energydifference() .. " and metaldifference is " .. metaldifference() .. " and me.metal is " .. me.metal:tonumber() .. " and me.energy is " .. me.energy:tonumber())
@@ -946,16 +925,16 @@ local function onAdvShipyardIdleAndEnergyBalanceUpdated(shipyard)
     end
     if metaldifference() > 5 and energydifference() > 10 or me.metal:tonumber() > 300 and me.energy:tonumber() > 600 then
         if me:unit_count() < 0.5*unit_limit and me.metal_produced:tonumber() > 11 + 10*numAdvConsSubs  then
-            buildThingWithFactory(shipyard, "ARMACSUB", "CORACSUB")
+            bu.buildThingWithFactory(shipyard, ut.determineadvancedconstructionshipname())
             numAdvConsSubs = numAdvConsSubs + 1
         else
             if numCruisers < 3*numBattleships + numMissileships then
-                buildThingWithFactory(shipyard, "ARMCRUS", "CORCRUS")
+                bu.buildThingWithFactory(shipyard, ut.determinedestroyername())
                 numCruisers = numCruisers + 1
             elseif numMissileships < 2 * numBattleships  then
-                buildThingWithFactory(shipyard, "ARMMSHIP", "CORMSHIP")
+                bu.buildThingWithFactory(shipyard, ut.determinemissileshipname())
             else
-                buildThingWithFactory(shipyard, "ARMBATS", "CORBATS")
+                bu.buildThingWithFactory(shipyard, ut.determinebattleshipname())
             end
         end
     else
@@ -1043,34 +1022,34 @@ function hooks.onUnitFinished(unit, builder)
         return
     end
 
-    if unit.type.unitname == "ARMVP" or unit.type.unitname == "CORVP" then
+    if unit.type.unitname == ut.determinevehicleplantname() then
         brain.after(60, function() onVehiclePlantIdleAndEnergyBalanceUpdated(unit) end) -- wait a second to see if the energy balance changes before we build something
     end
-    if unit.type.unitname == "ARMAVP" or unit.type.unitname == "CORAVP" then
+    if unit.type.unitname == ut.determineadvancedvehicleplantname() then
         brain.after(60, function() onAdvancedVehiclePlantIdleAndEnergyBalanceUpdated(unit) end) -- wait a second to see if the energy balance changes before we build something
     end
 
-    if ut.isOneOutOfTwoTypes(unit, "ARMSY", "CORSY") then
+    if unit.type.unitname == ut.determineshipyardname() then
         brain.after(60, function() onShipyardIdleAndEnergyBalanceUpdated(unit) end) -- wait a second to see if the energy balance changes before we build something
     end
 
-    if ut.isOneOutOfTwoTypes(unit, "ARMASY", "CORASY") then
+    if unit.type.unitname == ut.determineadvancedshipyardname() then
         brain.after(60, function() onAdvShipyardIdleAndEnergyBalanceUpdated(unit) end) -- wait a second to see if the energy balance changes before we build something
     end
 
-    if builder ~= nil and builder.alive and (builder.type.unitname == "ARMVP" or builder.type.unitname == "CORVP") then
+    if builder ~= nil and builder.alive and (builder.type.unitname == ut.determinevehicleplantname()) then
         brain.after(60, function() onVehiclePlantIdleAndEnergyBalanceUpdated(builder) end) -- wait a second to see if the energy balance changes before we build something
     end
 
-    if builder ~= nil and builder.alive and (builder.type.unitname == "ARMAVP" or builder.type.unitname == "CORAVP") then
+    if builder ~= nil and builder.alive and (builder.type.unitname == ut.determineadvancedvehicleplantname()) then
         brain.after(60, function() onAdvancedVehiclePlantIdleAndEnergyBalanceUpdated(builder) end) -- wait a second to see if the energy balance changes before we build something
     end
 
-    if builder ~= nil and builder.alive and ut.isOneOutOfTwoTypes(builder, "ARMSY", "CORSY") then
+    if builder ~= nil and builder.alive and (builder.type.unitname == ut.determineshipyardname()) then
         brain.after(60, function() onShipyardIdleAndEnergyBalanceUpdated(builder) end) -- wait a second to see if the energy balance changes before we build something
     end
 
-    if builder ~= nil and builder.alive and ut.isOneOutOfTwoTypes(builder, "ARMASY", "CORASY") then
+    if builder ~= nil and builder.alive and (builder.type.unitname == ut.determineadvancedshipyardname()) then
         brain.after(60, function() onAdvShipyardIdleAndEnergyBalanceUpdated(builder) end) -- wait a second to see if the energy balance changes before we build something
     end
 
@@ -1084,15 +1063,10 @@ function hooks.onUnitFinished(unit, builder)
         for _, tank in ipairs(me:units()) do
             if (ut.isgroundcombatunit(tank) or ut.isnavalcombatunit(tank)) and tank.finished then
                 table.insert(attackunits, tank)
---                    local x = targetx + math.random(-100, 100)
---                    local z = targetz + math.random(-100, 100)
---                    tank:move({x=x, z=z})
             end
         end
         if #attackunits > initial_attack_wave_size * wavefactor then
             wavefactor = wavefactor * 1.3
-            -- attack with tanks
-            -- local targetx, targetz = computetargetcoordinates()
             target(attackunits)
         end
         if me:unit_count() > 0.9*unit_limit then
@@ -1142,10 +1116,10 @@ function hooks.onUnitIdle(unit)
         decisionalreadyplannedforcommander = true
         brain.after(60, onComIdleAndEnergyBalanceUpdated) -- wait a second to see if the energy balance changes before we build something
     end
-    if unit.type.unitname == "ARMCV" or unit.type.unitname == "CORCV" then
+    if unit.type.unitname == ut.determineConstructionVehicleName() then
         brain.after(60, function() onConsIdleAndEnergyBalanceUpdated(unit) end) -- wait a second to see if the energy balance changes before we build something
     end
-    if ut.isOneOutOfTwoTypes(unit, "ARMCS", "CORCS") then
+    if unit.type.unitname == ut.determineconstructionshipname() or unit.type.unitname == ut.determineConstructionSubmarineNames() then
         brain.after(60, function() onConShipIdleAndEnergyBalanceUpdated(unit) end) -- wait a second to see if the energy balance changes before we build something
     end
     -- vehicle_plants do not become idle
@@ -1168,19 +1142,23 @@ end
 
 function hooks.onUnitSeen(unit)
     if unit.owner == targetPlayerInfo.player then
-        if unit.type.unitname == "ARMFLASH" or unit.type.unitname == "CORGATOR" then
+        if li.isOneOutOfList(unit.type.unitname, ut.determinelighttanknames()) then
             targetPlayerComposition.lighttanks = targetPlayerComposition.lighttanks + 1
-        elseif unit.type.unitname == "ARMWAR" or unit.type.unitname == "CORLEVLR" then
+        elseif li.isOneOutOfList(unit.type.unitname, {"ARMWAR", "CORLEVLR"}) then
             targetPlayerComposition.anti_swarm = targetPlayerComposition.anti_swarm + 1
-        elseif unit.type.unitname == "ARMSTUMP" or unit.type.unitname == "CORRAID" then
+        elseif li.isOneOutOfList(unit.type.unitname, ut.determinetanknames()) then
             targetPlayerComposition.mediumtanks = targetPlayerComposition.mediumtanks + 1
         elseif ut.iscombataircraft(unit) then
             targetPlayerComposition.combat_aircraft = targetPlayerComposition.combat_aircraft + 1
         end
+        targetPlayerCompositionByUnitType[unit.type.unitname] = (targetPlayerCompositionByUnitType[unit.type.unitname] or 0) + 1
     end
 end
 
 function hooks.onUnitLost(unit)
+    if unit.owner == targetPlayerInfo.player then
+        targetPlayerCompositionByUnitType[unit.type.unitname] = targetPlayerCompositionByUnitType[unit.type.unitname] - 1
+    end
 end
 
 function hooks.onRadarContact(contact)

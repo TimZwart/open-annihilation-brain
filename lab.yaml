@@ -1,0 +1,24 @@
+# The Brain Lab match that tools/lab.ps1 (Ctrl+Shift+B) starts: every seat is a
+# computer player and you watch. Keys: docs/command-line.md#--brain-lab.
+#
+# The game reads no mod from this file. tools/lab.ps1 reads the line below:
+#   ta-zero, taucp, ... : a folder under Documents\Open Annihilation\Mods
+#   base                : the base game
+#   (no line)           : whichever mod you last chose in the game
+# mod: taucp
+
+brain-lab: 1
+map: Full Moon
+seats:
+  # A folder seat: the Lab plays the source here, watches it for changes and
+  # lights up Reload brain when you save. No install needed.
+  - brain: ./timwaagh-simple-attacker
+    level: hard
+    # Sides count in the mod's own order. Base game and TA:UCP: 0 Arm, 1 Core.
+    # TA: Zero: 0 GoK, 1 Arm, 2 Core.
+    side: 0
+  - brain: builtin
+    level: hard
+    side: 1
+# seed: 4242          # leave out for a new seed every match
+# time-limit: 54000   # ticks, 30 a second; leave out for no limit

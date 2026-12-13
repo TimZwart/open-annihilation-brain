@@ -42,5 +42,17 @@ function moduletable.flatten(list) -- order not guaranteed
     end
     return flattened
 end
+function moduletable.isOneOutOfList(elem, theList)
+    if elem == nil then
+        return nil -- this should not happen, returning nil so it crashes soon
+    end
+    for i=1,#theList do -- prevents cutting the loop short when a nil is encountered
+        local ithElem = theList[i]
+        if elem == ithElem then
+            return true
+        end
+    end
+    return false
+end
 
 return moduletable

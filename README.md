@@ -58,7 +58,18 @@ This copies the folder to `Documents\Open Annihilation\Brains\<id>`.
 ```
 
 This checks and installs the brain, then opens a hosted game room with you
-against it. Press START. In VS Code it is the default build task
+against it. Press START. In VS Code it is the "Play against the brain" task.
+
+```powershell
+.\tools\lab.ps1 [-Mod ta-zero|taucp|base|game] [-Headless] [-Ticks 18000]
+```
+
+This checks the brain, then starts the Brain Lab match that `lab.yaml`
+describes, with every seat a computer player, and you watch. The seat plays
+`timwaagh-simple-attacker/` straight from this folder, so Reload brain
+picks up your saves. The `# mod:` line in `lab.yaml` picks the mod, and
+`-Mod` overrides it. `-Headless` plays without a window and prints each
+seat's units, losses and status. In VS Code it is the default build task
 (Ctrl+Shift+B), which saves your files first.
 
 **Note:** Open Annihilation 0.8.5's `oa-tool` has no `brain` command yet.

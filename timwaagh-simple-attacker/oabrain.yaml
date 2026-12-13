@@ -5,7 +5,7 @@ oabrain: 1
 # Lower-case kebab-case; it becomes the folder name under Brains/.
 id: timwaagh-simple-attacker
 name: "Timwaagh's Simple Attacker"
-version: "0.1.0"
+version: "0.1.1"
 author:
   name: timwaagh
 description: "Builds solar collectors, metal makers and extractors, then a vehicle plant, and attacks in growing waves of tanks."
@@ -19,6 +19,8 @@ works-with:
   - "ta-3.1c"
   - "taucp"
   - "ta-zero"
+requires:
+  engine: ">= 0.9.3"
 levels:
   - id: easy
     name: Easy
